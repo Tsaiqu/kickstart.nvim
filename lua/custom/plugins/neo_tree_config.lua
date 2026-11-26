@@ -163,6 +163,7 @@ return {
       sync = 'universal',
     },
     enable_git_status = true,
+    enable_refresh_on_write = false,
     enable_diagnostics = true,
     open_files_do_not_replace_types = { 'terminal', 'trouble', 'qf' },
     open_files_using_relative_paths = false,
@@ -421,10 +422,7 @@ return {
       -- "open_current",  -- netrw disabled, opening a directory opens within the
       -- window like netrw would, regardless of window.position
       -- "disabled",    -- netrw left alone, neo-tree does not handle opening dirs
-      use_libuv_file_watcher = true, -- This will use the OS level file watchers to detect changes
-      -- instead of relying on nvim autocmd events.
-      -- Needed so git status (added/modified/etc.) refreshes when git commands
-      -- (add/commit/push) run outside of Neovim's own buffer-write events.
+      use_libuv_file_watcher = false,
       window = {
         mappings = {
           ['<bs>'] = 'navigate_up',
