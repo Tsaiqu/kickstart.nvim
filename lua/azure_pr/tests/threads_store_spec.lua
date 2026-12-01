@@ -3,7 +3,9 @@ local F = require 'azure_pr.tests.fixtures'
 
 local function fresh(list_threads)
   package.loaded['azure_pr.threads_store'] = nil
-  package.loaded['azure_pr.api'] = { list_threads = list_threads }
+  package.loaded['azure_pr.api'] = nil
+  local real_api = require 'azure_pr.api'
+  package.loaded['azure_pr.api'] = setmetatable({ list_threads = list_threads }, { __index = real_api })
   return require 'azure_pr.threads_store'
 end
 
