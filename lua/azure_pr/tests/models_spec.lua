@@ -304,6 +304,20 @@ describe('models.pr_checks', function()
     eq({ kind = 'merge', state = 'approved', label = 'No merge conflicts' }, ck.merge)
   end)
 
+  it('tells build policies waiting to be queued from queued builds', function()
+    local ck = models.pr_checks({ merge_status = 'succeeded', reviewers = {} }, {
+      policy(BUILD, 'queued', { evaluationId = 'ev-m', configuration = { settings = { displayName = 'MANUAL', buildDefinitionId = 1 } } }),
+      policy(BUILD, 'queued', { context = { buildId = 10 }, configuration = { settings = { displayName = 'QUEUED', buildDefinitionId = 2 } } }),
+      policy(BUILD, 'queued', { context = { buildId = 11, buildIsNotCurrent = true }, configuration = { settings = { displayName = 'OLD', buildDefinitionId = 3 } } }),
+    })
+    eq({ 'not_queued', 'queued', 'not_queued' }, vim.tbl_map(function(c)
+      return c.state
+    end, ck.required))
+    eq('MANUAL not queued', ck.required[1].label)
+    eq('QUEUED queued', ck.required[2].label)
+    eq(true, ck.required[1].can_requeue)
+  end)
+
   it('summarises reviewer requirements', function()
     local MIN = { displayName = 'Minimum number of reviewers' }
     local function pr_with(votes, o)

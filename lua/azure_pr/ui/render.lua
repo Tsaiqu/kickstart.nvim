@@ -479,6 +479,7 @@ local CHECK_STYLE = {
   pending = { 'waiting', 'AzurePRWaiting' },
   running = { 'waiting', 'AzurePRWaiting' },
   queued = { 'waiting', 'AzurePRWaiting' },
+  not_queued = { 'no_vote', 'AzurePRMuted' },
   expired = { 'waiting', 'AzurePRWaiting' },
   notApplicable = { 'no_vote', 'AzurePRMuted' },
   notSet = { 'no_vote', 'AzurePRMuted' },

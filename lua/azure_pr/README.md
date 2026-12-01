@@ -187,7 +187,8 @@ v * Active - src/export.ts:42
   *Required reviewers* policies, or the votes when there are none), merge conflicts and a check count.
 - **Checks**: branch policies split into *Required* / *Optional* like Azure's Checks panel (build,
   comment resolution, work item linking, status policies) plus PR statuses no status policy covers.
-  Policies that do not apply to the PR are hidden. Build policies can be re-queued.
+  Policies that do not apply to the PR are hidden. Build policies can be re-queued; the ones
+  with no build yet (or only a build of an older iteration) are greyed out as *not queued*.
 - **Comments**: the newest threads first, by when they were started: a new reply is added to its
   thread without moving it. Azure's status names (*Active*, *Resolved*, *Won't fix*, ...); replies
   keep their chronological order inside a thread.

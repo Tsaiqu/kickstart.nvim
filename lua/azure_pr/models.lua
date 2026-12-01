@@ -464,6 +464,7 @@ local BUILD_VERB = {
   rejected = 'failed',
   running = 'in progress',
   queued = 'queued',
+  not_queued = 'not queued',
   broken = 'error',
   expired = 'expired',
 }
@@ -494,6 +495,8 @@ local function policy_check(p, kind, definition_names)
     c.build_id = tonumber(val(ctx.buildId))
     if val(ctx.isExpired) == true and state ~= 'running' and state ~= 'queued' then
       c.state = 'expired'
+    elseif state == 'queued' and (not c.build_id or val(ctx.buildIsNotCurrent) == true) then
+      c.state = 'not_queued'
     end
     c.name = display or (def_id and definition_names and definition_names[def_id]) or ('Build' .. (def_id and (' #' .. def_id) or ''))
     c.label = (display or 'Build') .. ' ' .. (BUILD_VERB[c.state] or c.state)

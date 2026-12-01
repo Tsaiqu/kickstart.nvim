@@ -398,6 +398,29 @@ describe('render.pr_detail', function()
     falsy(find_line(res3, 're-queue'))
   end)
 
+  it('greys out build checks waiting to be queued', function()
+    local function group_of(res, needle)
+      local l = find_line(res, needle)
+      truthy(l)
+      for _, h in ipairs(res.highlights) do
+        if h[1] == l - 1 and res.lines[l]:sub(h[2] + 1, h[3] == -1 and #res.lines[l] or h[3]):find(needle, 1, true) then
+          return h[4]
+        end
+      end
+    end
+    local function build(status, ctx)
+      return {
+        evaluationId = 'ev-' .. status,
+        status = 'queued',
+        context = ctx,
+        configuration = { isBlocking = true, type = BUILD, settings = { buildDefinitionId = 7, displayName = status } },
+      }
+    end
+    local res = do_render { policies = { build('MANUAL'), build('STARTED', { buildId = 9 }) } }
+    eq('AzurePRMuted', group_of(res, 'MANUAL not queued'))
+    eq('AzurePRWaiting', group_of(res, 'STARTED queued'))
+  end)
+
   it('renders description split into lines', function()
     local res = do_render()
     local d = find_line(res, 'Description')
