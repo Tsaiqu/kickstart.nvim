@@ -417,8 +417,10 @@ describe('render.pr_detail', function()
       }
     end
     local res = do_render { policies = { build('MANUAL'), build('STARTED', { buildId = 9 }) } }
-    eq('AzurePRMuted', group_of(res, 'MANUAL not queued'))
+    eq('AzurePRMuted', group_of(res, 'MANUAL not run'))
     eq('AzurePRWaiting', group_of(res, 'STARTED queued'))
+    contains(res.lines[find_line(res, 'MANUAL not run')], 'Q queue')
+    contains(res.lines[find_line(res, 'STARTED queued')], 'Q re-queue')
   end)
 
   it('renders description split into lines', function()

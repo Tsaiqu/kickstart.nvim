@@ -764,7 +764,7 @@ function M.pr_detail(pr, threads, opts)
           }
           if c.can_requeue and requeue_key then
             segs[#segs + 1] = { pad(c.label, label_w), st[2] }
-            segs[#segs + 1] = { '  ' .. requeue_key .. ' re-queue', 'AzurePRMuted' }
+            segs[#segs + 1] = { '  ' .. requeue_key .. (c.state == 'not_queued' and ' queue' or ' re-queue'), 'AzurePRMuted' }
           else
             segs[#segs + 1] = { c.label, st[2] }
           end

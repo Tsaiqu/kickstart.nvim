@@ -310,10 +310,11 @@ describe('models.pr_checks', function()
       policy(BUILD, 'queued', { context = { buildId = 10 }, configuration = { settings = { displayName = 'QUEUED', buildDefinitionId = 2 } } }),
       policy(BUILD, 'queued', { context = { buildId = 11, buildIsNotCurrent = true }, configuration = { settings = { displayName = 'OLD', buildDefinitionId = 3 } } }),
     })
-    eq({ 'not_queued', 'queued', 'not_queued' }, vim.tbl_map(function(c)
+    eq({ 'not_queued', 'queued', 'expired' }, vim.tbl_map(function(c)
       return c.state
     end, ck.required))
-    eq('MANUAL not queued', ck.required[1].label)
+    eq('MANUAL not run', ck.required[1].label)
+    eq('OLD expired', ck.required[3].label)
     eq('QUEUED queued', ck.required[2].label)
     eq(true, ck.required[1].can_requeue)
   end)
