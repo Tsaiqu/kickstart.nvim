@@ -124,7 +124,7 @@ local function cleanup()
 end
 
 --- Fresh modules with mocked api/actions. Returns detail, api mock, actions mock, notify msgs, restore.
-local function setup(resp)
+local function setup(resp, cfg)
   cleanup()
   reset_modules()
   local A = fake_api(resp or default_resp())
@@ -133,7 +133,7 @@ local function setup(resp)
   package.loaded['azure_pr.actions'] = act
   -- deterministic default: snippets never resolve (tests needing them re-stub azure_pr.snippet)
   package.loaded['azure_pr.snippet'] = { get = function() end, clear_cache = function() end }
-  require('azure_pr.config').setup { icons = false }
+  require('azure_pr.config').setup(vim.tbl_deep_extend('force', { icons = false, detail = { file_preview = false } }, cfg or {}))
   require('azure_pr.ui.highlights').setup()
   local msgs, restore = silence_notify()
   return require 'azure_pr.ui.detail', A, act, msgs, restore
@@ -382,7 +382,7 @@ describe('ui.detail', function()
 
   it('respects disabled / remapped keys', function()
     local detail, _, _, _, restore = setup()
-    require('azure_pr.config').setup { icons = false, keymaps = { detail = { vote = false, refresh = 'gr' } } }
+    require('azure_pr.config').setup { icons = false, detail = { file_preview = false }, keymaps = { detail = { vote = false, refresh = 'gr' } } }
     local buf = detail.open(normalized_pr())
     local maps = {}
     for _, m in ipairs(vim.api.nvim_buf_get_keymap(buf, 'n')) do
@@ -650,87 +650,13 @@ describe('ui.detail', function()
     restore()
   end)
 
-  it('warns about base-side threads and a different HEAD when opening files', function()
-    local detail, _, act, msgs, restore = setup()
-    act._git = function(_, _, cb)
-      cb(0, 'main\n', '')
-    end
-    local dir = vim.fn.tempname()
-    vim.fn.mkdir(dir .. '/src/http', 'p')
-    local file_lines = {}
-    for i = 1, 60 do
-      file_lines[i] = 'line ' .. i
-    end
-    vim.fn.writefile(file_lines, dir .. '/src/http/client.lua')
-    vim.fn.writefile(file_lines, dir .. '/README.md')
+  it('<CR> on a general thread header folds it', function()
+    local detail, _, _, _, restore = setup()
     local buf = detail.open(normalized_pr())
     truthy(loaded(detail, buf))
-    local dwin = vim.api.nvim_get_current_win()
-    contains(table.concat(lines(buf), '\n'), 'README.md:3 (base)')
-    local old_cwd = vim.fn.getcwd()
-    -- left-side (base version) thread: file opened, no jump
-    vim.api.nvim_win_set_cursor(0, { thread_line(buf, 15), 0 })
-    vim.cmd.cd(dir)
-    local ok, err = pcall(feed, '<CR>')
-    vim.cmd.cd(old_cwd)
-    assert(ok, err)
-    contains(vim.api.nvim_buf_get_name(0), 'README.md')
-    eq(1, vim.api.nvim_win_get_cursor(0)[1])
-    contains(msgs[#msgs].msg, 'base version')
-    -- right-side thread with another branch checked out: jump + warning
-    vim.api.nvim_set_current_win(dwin)
-    vim.api.nvim_win_set_cursor(0, { comment_line(buf, 11, 1), 0 })
-    vim.cmd.cd(dir)
-    ok, err = pcall(feed, '<CR>')
-    vim.cmd.cd(old_cwd)
-    assert(ok, err)
-    eq(42, vim.api.nvim_win_get_cursor(0)[1])
-    contains(msgs[#msgs].msg, 'HEAD is main, not feature/retry')
-    vim.fn.delete(dir, 'rf')
-    restore()
-  end)
-
-  it('opens the file of a file thread at its line', function()
-    local detail, _, _, msgs, restore = setup()
-    local dir = vim.fn.tempname()
-    vim.fn.mkdir(dir .. '/src/http', 'p')
-    local file_lines = {}
-    for i = 1, 60 do
-      file_lines[i] = 'line ' .. i
-    end
-    vim.fn.writefile(file_lines, dir .. '/src/http/client.lua')
-    local buf = detail.open(normalized_pr())
-    truthy(loaded(detail, buf))
-    local dwin = vim.api.nvim_get_current_win()
-    vim.api.nvim_win_set_cursor(0, { comment_line(buf, 11, 1), 0 })
-    -- the runner's package.path is relative to the config dir: only change cwd around the key press
-    local old_cwd = vim.fn.getcwd()
-    vim.cmd.cd(dir)
-    local ok, err = pcall(feed, '<CR>')
-    vim.cmd.cd(old_cwd)
-    assert(ok, err)
-    truthy(vim.api.nvim_get_current_win() ~= dwin, 'file opened in another window')
-    contains(vim.api.nvim_buf_get_name(0), 'src/http/client.lua')
-    eq(42, vim.api.nvim_win_get_cursor(0)[1])
-    -- line comments from this buffer target the PR (actions.comment_on_line)
-    eq(detail.get_state(buf).pr.id, vim.b.azure_pr_id)
-    eq(detail.get_state(buf).pr, require('azure_pr.state').review_pr)
-    eq(detail.get_state(buf).pr, (detail.find_pr(detail.get_state(buf).pr.id)))
-    truthy(vim.api.nvim_win_is_valid(dwin), 'detail window kept')
-    -- README.md does not exist -> warning, nothing opened
-    vim.api.nvim_set_current_win(dwin)
-    vim.api.nvim_win_set_cursor(0, { thread_line(buf, 15), 0 })
-    vim.cmd.cd(dir)
-    ok, err = pcall(feed, '<CR>')
-    vim.cmd.cd(old_cwd)
-    assert(ok, err)
-    eq(dwin, vim.api.nvim_get_current_win())
-    contains(msgs[#msgs].msg, 'README.md')
-    -- <CR> on a general thread header folds it
     vim.api.nvim_win_set_cursor(0, { thread_line(buf, 12), 0 })
     feed '<CR>'
     truthy(detail.get_state(buf).folded[12])
-    vim.fn.delete(dir, 'rf')
     restore()
   end)
 
@@ -1039,6 +965,121 @@ describe('ui.detail (review fixes)', function()
       eq(vim.api.nvim_win_get_width(other), frame_width())
       restore()
     end)
+  end)
+end)
+
+cleanup()
+
+describe('ui.detail file preview', function()
+  local function with_preview()
+    local detail, A, act, msgs, restore = setup(nil, { detail = { file_preview = true } })
+    local calls = { show = {}, close = {} }
+    package.loaded['azure_pr.ui.preview'] = {
+      show = function(win, pr, thread, threads)
+        table.insert(calls.show, { win = win, pr = pr, thread = thread, threads = threads })
+      end,
+      close = function(win)
+        table.insert(calls.close, win)
+      end,
+      win = function() end,
+    }
+    local function done()
+      package.loaded['azure_pr.ui.preview'] = nil
+      restore()
+    end
+    return detail, calls, done, A, act, msgs
+  end
+
+  it('preview shows the first file thread after load', function()
+    local detail, calls, done = with_preview()
+    local buf = detail.open(normalized_pr())
+    truthy(loaded(detail, buf))
+    truthy(wait_for(function()
+      return #calls.show > 0
+    end))
+    eq(vim.api.nvim_get_current_win(), calls.show[1].win)
+    truthy(calls.show[1].thread.file_path and calls.show[1].thread.file_path ~= '')
+    eq(detail.get_state(buf).threads, calls.show[1].threads)
+    done()
+  end)
+
+  it('preview follows the thread under the cursor after the debounce', function()
+    local detail, calls, done = with_preview()
+    local buf = detail.open(normalized_pr())
+    truthy(loaded(detail, buf))
+    wait_for(function()
+      return #calls.show > 0
+    end)
+    local first = calls.show[#calls.show].thread.id
+    local other = first == 11 and 15 or 11
+    local n = #calls.show
+    vim.api.nvim_win_set_cursor(0, { thread_line(buf, other), 0 })
+    vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
+    eq(n, #calls.show, 'debounced')
+    truthy(wait_for(function()
+      return #calls.show > n
+    end, 1000))
+    eq(other, calls.show[#calls.show].thread.id)
+    vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
+    vim.wait(300)
+    eq(n + 1, #calls.show, 'same thread: no reload')
+    vim.api.nvim_win_set_cursor(0, { thread_line(buf, 12), 0 })
+    vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
+    vim.wait(300)
+    eq(n + 1, #calls.show, 'general thread keeps the last file')
+    done()
+  end)
+
+  it('<CR> on a file thread updates the preview without moving focus', function()
+    local detail, calls, done = with_preview()
+    local buf = detail.open(normalized_pr())
+    truthy(loaded(detail, buf))
+    local dwin = vim.api.nvim_get_current_win()
+    local wins = #vim.api.nvim_tabpage_list_wins(0)
+    vim.api.nvim_win_set_cursor(0, { thread_line(buf, 15), 0 })
+    local n = #calls.show
+    feed '<CR>'
+    eq(n + 1, #calls.show)
+    eq(15, calls.show[#calls.show].thread.id)
+    eq(dwin, vim.api.nvim_get_current_win())
+    eq(wins, #vim.api.nvim_tabpage_list_wins(0))
+    done()
+  end)
+
+  it('<BS> and q close the preview', function()
+    local detail, calls, done = with_preview()
+    package.loaded['azure_pr.ui.list'] = { resume = function() end }
+    local buf = detail.open(normalized_pr())
+    truthy(loaded(detail, buf))
+    local dwin = vim.api.nvim_get_current_win()
+    feed '<BS>'
+    eq({ dwin }, calls.close)
+    package.loaded['azure_pr.ui.list'] = nil
+    vim.api.nvim_win_set_buf(dwin, buf)
+    feed 'q'
+    eq({ dwin, dwin }, calls.close)
+    done()
+  end)
+
+  it('file_preview = false disables the preview', function()
+    local detail, _, _, _, restore = setup()
+    local calls = 0
+    package.loaded['azure_pr.ui.preview'] = {
+      show = function()
+        calls = calls + 1
+      end,
+      close = function() end,
+      win = function() end,
+    }
+    local buf = detail.open(normalized_pr())
+    truthy(loaded(detail, buf))
+    vim.api.nvim_win_set_cursor(0, { thread_line(buf, 15), 0 })
+    vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
+    feed '<CR>'
+    vim.wait(300)
+    eq(0, calls)
+    package.loaded['azure_pr.ui.preview'] = nil
+    restore()
   end)
 end)
 

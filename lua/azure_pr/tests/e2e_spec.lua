@@ -239,7 +239,7 @@ describe('e2e', function()
 
     local srv = fake_server()
     local azure = require 'azure_pr'
-    azure.setup { organization = 'myorg', project = 'MyProject', pat = 's3cret-pat', icons = false, list = { layout = 'current' } }
+    azure.setup { organization = 'myorg', project = 'MyProject', pat = 's3cret-pat', icons = false, list = { layout = 'current' }, detail = { file_preview = false } }
     require('azure_pr.http')._transport = srv.transport
     eq(2, vim.fn.exists ':AzurePR')
 
@@ -503,7 +503,7 @@ describe('e2e', function()
       table.insert(notes, { msg = msg, level = level })
     end
     local azure = require 'azure_pr'
-    azure.setup { organization = 'myorg', project = 'MyProject', pat = 'x', icons = false, list = { layout = 'current' } }
+    azure.setup { organization = 'myorg', project = 'MyProject', pat = 'x', icons = false, list = { layout = 'current' }, detail = { file_preview = false } }
     require('azure_pr.http')._transport = function(_, _, on_exit)
       vim.defer_fn(function()
         on_exit { code = 0, stdout = '{"message":"TF400813: not authorized"}\n401', stderr = '' }

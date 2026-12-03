@@ -75,7 +75,7 @@ require('azure_pr').setup {
     layout = 'current',      -- current | tab | split | vsplit
     comment_stats = 'mine',  -- comment column: 'mine' (with "created by me") | 'visible' | false
   },
-  detail = { comment_order = 'newest' }, -- 'newest' (newest threads first) | 'oldest'
+  detail = { comment_order = 'newest', file_preview = true }, -- 'newest' (newest threads first) | 'oldest'; file preview on the left
   keymaps = { global = {...}, list = {...}, detail = {...} }, -- see below
 }
 ```
@@ -202,7 +202,7 @@ v * Active - src/export.ts:42
 | `s` | Change thread status: active, fixed, wontFix, closed, byDesign, pending (`thread_status`) |
 | `t` | Show / hide resolved threads (`toggle_resolved`) |
 | `za` | Fold thread (`toggle_thread`) |
-| `<CR>` | Open the file of a file-anchored thread at its line; on a check, open its build (`open_file`) |
+| `<CR>` | Show the file of a file-anchored thread in the preview right away; on a check, open its build (`open_file`) |
 | `Q` | Re-queue the build policy under the cursor, or pick one (`requeue`); asks for confirmation |
 | `gQ` | Pick a pipeline of the repository and run it on the PR's merge ref (`run_pipeline`); asks for confirmation, needs Build: Read & execute |
 | `[t`, `]t` | Previous / next thread (`prev_thread`, `next_thread`) |
@@ -215,10 +215,15 @@ v * Active - src/export.ts:42
 
 `v`, `gv` and `y` are left alone in the detail view so you can select and copy comment text.
 
-Threads anchored on the base (left) side of the diff, e.g. comments on deleted lines, are shown
-as `path:12 (base)`; `<CR>` opens the file but does not jump, since the line number belongs to the
-target branch version. For other file threads `<CR>` warns when the checked-out branch is not the
-PR's source branch (line numbers may differ; `C` checks it out).
+**File preview** (`detail.file_preview`, on by default): a window on the left of the detail shows
+the file of the thread under the cursor at its line, with the commented lines highlighted. It
+follows the cursor (shortly after it stops on another file thread; general threads keep the last
+file) and never takes the focus: `<C-w>h` / `<C-h>` goes there. When the PR's source branch is
+checked out the preview is the working-tree file (editable, `:AzurePR comment` targets this PR);
+otherwise, and for threads on the base (left) side such as comments on deleted lines (shown as
+`path:12 (base)`), it is a read-only `azure-pr://file/<commit>/<path>` buffer read from the local
+clone (`git fetch` when the PR's commits are missing). `<BS>` / `q` close the preview with the
+detail view.
 
 ### PR diff (`D`)
 

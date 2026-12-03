@@ -421,6 +421,80 @@ local function fetch_snippets(buf, st)
   end
 end
 
+local function preview()
+  return require 'azure_pr.ui.preview'
+end
+
+local function preview_on()
+  return (cfg().detail or {}).file_preview ~= false
+end
+
+local function has_file(thread)
+  return thread and thread.file_path and thread.file_path ~= ''
+end
+
+local function show_preview(buf, thread)
+  local st = M._states[buf]
+  if not (st and st.pr and preview_on() and has_file(thread)) then
+    return false
+  end
+  local win = vim.api.nvim_get_current_win()
+  if vim.api.nvim_win_get_buf(win) ~= buf then
+    win = wins_of(buf)[1]
+  end
+  if not win then
+    return false
+  end
+  st.preview_thread_id = thread.id
+  preview().show(win, st.pr, thread, st.threads)
+  return true
+end
+
+local function first_preview(buf)
+  local st = M._states[buf]
+  if not st or st.preview_thread_id ~= nil or not preview_on() or not st.items then
+    return
+  end
+  for l = 1, vim.api.nvim_buf_line_count(buf) do
+    local item = st.items[l]
+    if item and has_file(item.thread) then
+      show_preview(buf, item.thread)
+      return
+    end
+  end
+end
+
+local function follow_cursor(buf)
+  local st = M._states[buf]
+  if not st or not preview_on() then
+    return
+  end
+  st.preview_timer = st.preview_timer or vim.uv.new_timer()
+  st.preview_timer:stop()
+  st.preview_timer:start(
+    150,
+    0,
+    vim.schedule_wrap(function()
+      local s = M._states[buf]
+      local win = vim.api.nvim_get_current_win()
+      if not s or vim.api.nvim_win_get_buf(win) ~= buf or not s.items then
+        return
+      end
+      local item = s.items[vim.api.nvim_win_get_cursor(win)[1]]
+      local thread = item and item.thread
+      if has_file(thread) and thread.id ~= s.preview_thread_id then
+        show_preview(buf, thread)
+      end
+    end)
+  )
+end
+
+local function close_preview(buf)
+  for _, w in ipairs(wins_of(buf)) do
+    pcall(preview().close, w)
+  end
+end
+
 --- Fetch everything for the buffer. PR, threads, statuses, policy evaluations and the current user
 --- are requested in parallel; statuses/policies failures are tolerated (section simply omitted).
 local function load(buf, done)
@@ -506,6 +580,7 @@ local function load(buf, done)
       end
       load_definition_names(buf, st)
       render(buf)
+      first_preview(buf)
       if done then
         done(res.pr_err)
       end
@@ -747,40 +822,6 @@ function handlers.toggle_thread()
   render(buf, { anchor = { kind = 'thread', thread_id = thread.id } })
 end
 
---- Resolve a thread file path (leading '/' stripped) against cwd, then the git root.
-local function resolve_file(path)
-  local rel = path:gsub('^/+', '')
-  if rel == '' then
-    return nil, rel
-  end
-  local candidates = { rel }
-  local ok, root = pcall(vim.fs.root, vim.fn.getcwd(), '.git')
-  if ok and root then
-    candidates[#candidates + 1] = root .. '/' .. rel
-  end
-  for _, c in ipairs(candidates) do
-    if vim.fn.filereadable(c) == 1 then
-      return c, rel
-    end
-  end
-  return nil, rel
-end
-
---- Pick a window for opening a source file: a normal-buffer window in this tab other than the detail
---- window, else a new split.
-local function file_window(detail_win)
-  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if w ~= detail_win and vim.api.nvim_win_get_config(w).relative == '' then
-      local b = vim.api.nvim_win_get_buf(w)
-      if vim.bo[b].buftype == '' then
-        return w
-      end
-    end
-  end
-  vim.cmd 'leftabove vsplit'
-  return vim.api.nvim_get_current_win()
-end
-
 function handlers.open_file()
   local st, buf = current_state()
   if not st or not st.pr then
@@ -797,55 +838,7 @@ function handlers.open_file()
     end
     return
   end
-  local file, rel = resolve_file(thread.file_path)
-  if not file then
-    notify('File not found in the working directory: ' .. rel, vim.log.levels.WARN)
-    return
-  end
-  local win = file_window(vim.api.nvim_get_current_win())
-  vim.api.nvim_set_current_win(win)
-  vim.cmd('edit ' .. vim.fn.fnameescape(file))
-  -- line comments from this file buffer go to this PR (see actions.comment_on_line)
-  require('azure_pr.state').review_pr = st.pr
-  pcall(function()
-    vim.b.azure_pr_id = st.pr.id
-  end)
-  if thread.line and thread.side == 'left' then
-    -- left-side anchors are line numbers of the base (target) version, e.g. comments on deleted lines
-    notify(
-      string.format(
-        'This thread is on line %d of the base version (%s), not of the working tree: not jumping',
-        thread.line,
-        st.pr.target_branch or 'target branch'
-      ),
-      vim.log.levels.WARN
-    )
-    return
-  end
-  if thread.line then
-    local last = vim.api.nvim_buf_line_count(0)
-    pcall(vim.api.nvim_win_set_cursor, 0, { math.max(1, math.min(thread.line, last)), 0 })
-    vim.cmd 'normal! zz'
-    -- the thread's line refers to the PR's source branch; warn when something else is checked out
-    local pr = st.pr
-    if pr.source_branch then
-      pcall(actions()._git, { 'rev-parse', '--abbrev-ref', 'HEAD' }, { cwd = vim.fn.fnamemodify(file, ':h') }, function(code, stdout)
-        local head = code == 0 and vim.trim(stdout or '') or ''
-        if head ~= '' and head ~= pr.source_branch then
-          notify(
-            string.format(
-              'HEAD is %s, not %s (!%s): line %d may not match the PR (C checks the branch out)',
-              head,
-              pr.source_branch,
-              tostring(pr.id),
-              thread.line
-            ),
-            vim.log.levels.WARN
-          )
-        end
-      end)
-    end
-  end
+  show_preview(buf, thread)
 end
 
 function handlers.vote()
@@ -908,6 +901,7 @@ function handlers.close()
 end
 
 function handlers.back()
+  close_preview(vim.api.nvim_get_current_buf())
   require('azure_pr.ui.list').resume()
 end
 
@@ -967,7 +961,7 @@ local KEY_DESCS = {
   { 'thread_status', 'Change thread status' },
   { 'toggle_resolved', 'Show / hide resolved threads' },
   { 'toggle_thread', 'Fold / unfold thread' },
-  { 'open_file', 'Open file at thread line / build of a check' },
+  { 'open_file', 'Show the thread file in the preview / open the build of a check' },
   { 'next_thread', 'Next thread' },
   { 'prev_thread', 'Previous thread' },
   { 'vote', 'Vote on PR' },
@@ -1092,6 +1086,12 @@ local function create_buffer(id)
   vim.api.nvim_create_autocmd({ 'BufWipeout', 'BufDelete', 'BufUnload' }, {
     buffer = buf,
     callback = function(ev)
+      local cur = M._states[buf]
+      if cur and cur.preview_timer then
+        cur.preview_timer:stop()
+        cur.preview_timer:close()
+        cur.preview_timer = nil
+      end
       unloaded_state = M._states[buf] or unloaded_state
       M._states[buf] = nil
       if M._bufs[tostring(id)] == buf then
@@ -1106,6 +1106,12 @@ local function create_buffer(id)
           pcall(vim.api.nvim_buf_delete, buf, { force = true })
         end
       end)
+    end,
+  })
+  vim.api.nvim_create_autocmd('CursorMoved', {
+    buffer = buf,
+    callback = function()
+      follow_cursor(buf)
     end,
   })
   -- Shown in another window (`:b`, a picker jump, `<C-o>`): that window keeps its own options
@@ -1262,6 +1268,7 @@ end
 ---@param buf integer|nil
 function M.close(buf)
   buf = buf or vim.api.nvim_get_current_buf()
+  close_preview(buf)
   local st = M._states[buf]
   local back = st and st.return_buf
   if st then

@@ -28,6 +28,7 @@ M.defaults = {
   },
   detail = {
     comment_order = 'newest', -- 'newest' (newest threads first; replies do not move them) | 'oldest'
+    file_preview = true,
   },
   -- Each keymap value is a lhs string, a list of lhs strings, or false to disable.
   keymaps = {
