@@ -153,7 +153,7 @@ end
 
 describe('ui.list', function()
   it('opens the list buffer, shows loading, then renders grouped PRs', function()
-    local ctx = setup()
+    local ctx = setup { list = { layout = 'tab' } }
     ctx.delay = 50
     local buf = ctx.list.open()
     eq(buf, vim.api.nvim_get_current_buf())
@@ -186,7 +186,7 @@ describe('ui.list', function()
   end)
 
   it('focuses the existing list instead of opening another one', function()
-    local ctx = setup()
+    local ctx = setup { list = { layout = 'tab' } }
     local buf = ctx.list.open()
     ctx.wait_loaded()
     vim.cmd 'tabnext'
@@ -550,13 +550,39 @@ describe('ui.list', function()
   end)
 
   it('q closes the list tab', function()
-    local ctx = setup()
+    local ctx = setup { list = { layout = 'tab' } }
     ctx.list.open()
     ctx.wait_loaded()
     eq(2, #vim.api.nvim_list_tabpages())
     feed 'q'
     eq(1, #vim.api.nvim_list_tabpages())
     truthy(ctx.list.bufnr(), 'buffer is hidden, not wiped')
+  end)
+
+  it('opens in the current window by default; q shows the replaced buffer again', function()
+    local ctx = setup()
+    local win = vim.api.nvim_get_current_win()
+    local prev = vim.api.nvim_get_current_buf()
+    local buf = ctx.list.open()
+    ctx.wait_loaded()
+    eq(1, #vim.api.nvim_list_tabpages())
+    eq(win, vim.api.nvim_get_current_win())
+    eq(buf, vim.api.nvim_get_current_buf())
+    feed 'q'
+    eq(prev, vim.api.nvim_get_current_buf())
+    eq(win, vim.api.nvim_get_current_win())
+  end)
+
+  it('resume shows the cached list without re-fetching', function()
+    local ctx = setup()
+    local buf = ctx.list.open()
+    ctx.wait_loaded()
+    local calls = #ctx.list_calls
+    vim.cmd 'enew'
+    eq(buf, ctx.list.resume())
+    eq(buf, vim.api.nvim_get_current_buf())
+    eq(calls, #ctx.list_calls)
+    contains(ctx.text(), '!101')
   end)
 
   it('q in the only window switches away from the list', function()

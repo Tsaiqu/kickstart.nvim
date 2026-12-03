@@ -27,6 +27,7 @@ local view = {
   truncated = false, -- last fetch hit config.max_prs
   scope = nil, ---@type string|nil server-side scope of the loaded PRs: nil (all) | 'creator' | 'reviewer'
   visible = {}, ---@type AzurePR[] PRs that passed the filters in the last build
+  return_buf = nil, ---@type integer|nil
 }
 
 -- Background loading of the comment column (`pr.comment_stats`, one threads request per PR).
@@ -714,9 +715,19 @@ function M.open_under_cursor()
   end
 end
 
+local function loaded_buf(b)
+  return b and vim.api.nvim_buf_is_valid(b) and vim.api.nvim_buf_is_loaded(b) and b or nil
+end
+
 function M.close()
   local win = list_win()
   if not win then
+    return
+  end
+  local back = loaded_buf(view.return_buf)
+  view.return_buf = nil
+  if back and back ~= view.buf then
+    vim.api.nvim_win_set_buf(win, back)
     return
   end
   local tab_wins = vim.tbl_filter(function(w)
@@ -1042,7 +1053,7 @@ local function show(buf)
     vim.api.nvim_set_current_win(wins[1])
     return wins[1]
   end
-  local layout = (config.get().list or {}).layout or 'tab'
+  local layout = (config.get().list or {}).layout or 'current'
   if layout == 'tab' then
     vim.cmd 'tabnew'
     local scratch = vim.api.nvim_get_current_buf()
@@ -1058,6 +1069,10 @@ local function show(buf)
     vim.cmd 'vsplit'
     vim.api.nvim_win_set_buf(0, buf)
   else
+    local prev = vim.api.nvim_get_current_buf()
+    if prev ~= buf and vim.bo[prev].filetype ~= 'azure_pr_detail' then
+      view.return_buf = prev
+    end
     vim.api.nvim_win_set_buf(0, buf)
   end
   return vim.api.nvim_get_current_win()
@@ -1102,6 +1117,19 @@ function M.open(opts)
   set_win_opts(win)
   M.render()
   M.fetch()
+  return buf
+end
+
+---@return integer buf
+function M.resume()
+  local buf = valid_buf()
+  if not (buf and view.loaded) then
+    return M.open()
+  end
+  local win = vim.api.nvim_get_current_win()
+  if vim.api.nvim_win_get_buf(win) ~= buf then
+    vim.api.nvim_win_set_buf(win, buf)
+  end
   return buf
 end
 

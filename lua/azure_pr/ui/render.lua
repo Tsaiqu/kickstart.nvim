@@ -218,6 +218,7 @@ local HINT_SPEC = {
     { 'vote', 'vote', 'A' },
     { 'browser', 'browser', 'o' },
     { 'refresh', 'refresh', 'R' },
+    { 'back', 'list', '<BS>' },
     { 'help', 'help', '?' },
   },
 }

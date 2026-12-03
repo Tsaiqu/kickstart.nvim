@@ -318,18 +318,47 @@ describe('ui.detail', function()
     restore()
   end)
 
-  it('opens in a vertical split when invoked from the PR list', function()
+  it('replaces the PR list in its window; q goes back to it', function()
+    local detail, _, _, _, restore = setup()
+    local list_win = vim.api.nvim_get_current_win()
+    local list_buf = vim.api.nvim_get_current_buf()
+    vim.bo.filetype = 'azure_pr_list'
+    local buf = detail.open(normalized_pr())
+    eq(1, #vim.api.nvim_tabpage_list_wins(0))
+    eq(list_win, vim.api.nvim_get_current_win())
+    eq(buf, vim.api.nvim_get_current_buf())
+    feed 'q'
+    eq(list_buf, vim.api.nvim_get_current_buf())
+    truthy(vim.api.nvim_buf_is_valid(buf), 'detail buffer kept')
+    restore()
+  end)
+
+  it('<BS> shows the PR list again', function()
+    local detail, _, _, _, restore = setup()
+    local resumed = 0
+    package.loaded['azure_pr.ui.list'] = {
+      resume = function()
+        resumed = resumed + 1
+      end,
+    }
+    detail.open(normalized_pr())
+    feed '<BS>'
+    eq(1, resumed)
+    package.loaded['azure_pr.ui.list'] = nil
+    restore()
+  end)
+
+  it('opens in a vertical split with split = vsplit, reusing the detail window', function()
     local detail, _, _, _, restore = setup()
     local list_win = vim.api.nvim_get_current_win()
     vim.bo.filetype = 'azure_pr_list'
-    local buf = detail.open(normalized_pr())
+    local buf = detail.open(normalized_pr(), { split = 'vsplit' })
     eq(2, #vim.api.nvim_tabpage_list_wins(0))
     truthy(vim.api.nvim_get_current_win() ~= list_win)
     eq(buf, vim.api.nvim_get_current_buf())
-    -- opening another PR from the list reuses the detail window
     vim.api.nvim_set_current_win(list_win)
     local other = require('azure_pr.models').normalize_pr(F.pr { pullRequestId = 202, title = 'Other' })
-    local buf2 = detail.open(other)
+    local buf2 = detail.open(other, { split = 'vsplit' })
     eq(2, #vim.api.nvim_tabpage_list_wins(0))
     eq(buf2, vim.api.nvim_get_current_buf())
     truthy(loaded(detail, buf2))
@@ -765,6 +794,11 @@ describe('ui.detail', function()
     feed 'q'
     falsy(vim.api.nvim_win_is_valid(win))
     eq(buf, vim.api.nvim_get_current_buf())
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if b ~= buf and vim.bo[b].filetype ~= 'azure_pr_detail' then
+        pcall(vim.api.nvim_buf_delete, b, { force = true })
+      end
+    end
     -- with a split: q closes only the detail window
     vim.cmd 'vsplit'
     eq(2, #vim.api.nvim_tabpage_list_wins(0))

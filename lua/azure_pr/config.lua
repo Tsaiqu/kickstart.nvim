@@ -21,7 +21,7 @@ M.defaults = {
   date_format = '%Y-%m-%d %H:%M',
   icons = true, -- nerd-font icons; false => ascii
   list = {
-    layout = 'tab', -- 'tab' | 'split' | 'vsplit' | 'current'
+    layout = 'current', -- 'current' | 'tab' | 'split' | 'vsplit'
     -- comment column (count, resolved/total threads): one threads request per shown PR, in the
     -- background. 'mine' = only while "created by me" is on, 'visible' = always, false = never
     comment_stats = 'mine',
@@ -86,6 +86,7 @@ M.defaults = {
       yank_url = 'gy',
       refresh = 'R',
       close = 'q',
+      back = '<BS>',
       help = '?',
       prev_thread = '[t',
       next_thread = ']t',

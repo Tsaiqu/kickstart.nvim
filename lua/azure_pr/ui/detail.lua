@@ -907,6 +907,10 @@ function handlers.close()
   M.close(vim.api.nvim_get_current_buf())
 end
 
+function handlers.back()
+  require('azure_pr.ui.list').resume()
+end
+
 local function jump_thread(dir)
   local st, buf = current_state()
   if not st or not st.items then
@@ -973,6 +977,7 @@ local KEY_DESCS = {
   { 'browser', 'Open in browser' },
   { 'yank_url', 'Yank PR URL' },
   { 'refresh', 'Refresh' },
+  { 'back', 'Back to the PR list' },
   { 'help', 'This help' },
   { 'close', 'Close' },
 }
@@ -1140,8 +1145,9 @@ local function create_buffer(id)
   return buf
 end
 
---- Show buf: focus a window already showing it; from the PR list open (or reuse) a vertical split on
---- the right; otherwise use the current window.
+--- Show buf: focus a window already showing it; with `split = 'vsplit'` open (or reuse) a vertical
+--- split on the right; otherwise replace the buffer of the current window (the PR list too), which
+--- `close` shows again.
 local function show(buf, opts)
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_get_buf(w) == buf then
@@ -1150,8 +1156,7 @@ local function show(buf, opts)
     end
   end
   local cur = vim.api.nvim_get_current_win()
-  local from_list = opts.split == 'vsplit' or (opts.split == nil and vim.bo[vim.api.nvim_win_get_buf(cur)].filetype == 'azure_pr_list')
-  if from_list then
+  if opts.split == 'vsplit' then
     -- reuse an existing detail window in this tab (another PR) instead of stacking splits
     for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       if w ~= cur and vim.bo[vim.api.nvim_win_get_buf(w)].filetype == FILETYPE then
@@ -1164,6 +1169,11 @@ local function show(buf, opts)
     vim.cmd 'rightbelow vsplit'
   end
   local win = vim.api.nvim_get_current_win()
+  local prev = vim.api.nvim_win_get_buf(win)
+  local st = M._states[buf]
+  if st and prev ~= buf and vim.bo[prev].filetype ~= FILETYPE then
+    st.return_buf = prev
+  end
   vim.api.nvim_win_set_buf(win, buf)
   setup_window(win)
   return win
@@ -1252,6 +1262,21 @@ end
 ---@param buf integer|nil
 function M.close(buf)
   buf = buf or vim.api.nvim_get_current_buf()
+  local st = M._states[buf]
+  local back = st and st.return_buf
+  if st then
+    st.return_buf = nil
+  end
+  if back and back ~= buf and vim.api.nvim_buf_is_valid(back) and vim.api.nvim_buf_is_loaded(back) then
+    local win = vim.api.nvim_get_current_win()
+    if vim.api.nvim_win_get_buf(win) ~= buf then
+      win = wins_of(buf)[1]
+    end
+    if win then
+      vim.api.nvim_win_set_buf(win, back)
+      return
+    end
+  end
   local wins = wins_of(buf)
   for _, w in ipairs(wins) do
     local tab_wins = vim.tbl_filter(function(x)

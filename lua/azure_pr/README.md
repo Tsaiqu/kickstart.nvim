@@ -72,7 +72,7 @@ require('azure_pr').setup {
   date_format = '%Y-%m-%d %H:%M',
   icons = true,              -- nerd-font icons; false = ASCII
   list = {
-    layout = 'tab',          -- tab | split | vsplit | current
+    layout = 'current',      -- current | tab | split | vsplit
     comment_stats = 'mine',  -- comment column: 'mine' (with "created by me") | 'visible' | false
   },
   detail = { comment_order = 'newest' }, -- 'newest' (newest threads first) | 'oldest'
@@ -136,7 +136,7 @@ counted. `R` reloads them; the detail view updates them when it loads the PR's t
 
 | Key | Action (config name) |
 | --- | --- |
-| `<CR>` | Open PR detail / toggle group on a group line (`open`) |
+| `<CR>` | Open PR detail in the list's window / toggle group on a group line (`open`) |
 | `za` | Toggle group fold (`toggle_group`; `<Tab>` is not mapped by default so a global `<Tab>` such as bufferline cycling keeps working) |
 | `R` | Refresh (`refresh`) |
 | `/`, `f` | Text filter: title, `!id`, author, repository, source branch (`text_filter`) |
@@ -153,7 +153,7 @@ counted. `R` reloads them; the detail view updates them when it loads the PR's t
 | `C` | Checkout source branch, after confirmation (`checkout`) |
 | `D` | Show the PR diff in diffview (`diff`, see below) |
 | `?` | Help (`help`) |
-| `q` | Close (`close`) |
+| `q` | Close: show the buffer the list replaced (`close`) |
 
 ## PR detail (`azure-pr://pr/<id>`)
 
@@ -210,7 +210,8 @@ v * Active - src/export.ts:42
 | `D` | Show the PR diff in diffview (`diff`) |
 | `o` / `gy` | Open in browser / yank URL (`browser`, `yank_url`) |
 | `R` | Refresh (`refresh`) |
-| `?` / `q` | Help / close (`help`, `close`) |
+| `<BS>` | Back to the PR list, cached: no re-fetch (`back`) |
+| `?` / `q` | Help / close: show the buffer the detail replaced, e.g. the list (`help`, `close`) |
 
 `v`, `gv` and `y` are left alone in the detail view so you can select and copy comment text.
 
