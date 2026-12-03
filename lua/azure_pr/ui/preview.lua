@@ -42,6 +42,23 @@ local function valid_win(w)
   return w and vim.api.nvim_win_is_valid(w) and w or nil
 end
 
+local function find_buf(name)
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(b) == name then
+      return b
+    end
+  end
+end
+
+local function clear_hl(st)
+  if st and st.hl_buf and vim.api.nvim_buf_is_valid(st.hl_buf) then
+    vim.api.nvim_buf_clear_namespace(st.hl_buf, ns, 0, -1)
+  end
+  if st then
+    st.hl_buf = nil
+  end
+end
+
 function M.win(detail_win)
   local st = wins[detail_win]
   return st and valid_win(st.win) or nil
@@ -61,11 +78,11 @@ local function ensure_win(detail_win, buf)
 end
 
 local function scratch(name, lines, filetype)
-  local buf = vim.fn.bufnr(name)
-  if buf > 0 and vim.api.nvim_buf_is_loaded(buf) then
+  local buf = find_buf(name)
+  if buf and vim.api.nvim_buf_is_loaded(buf) then
     return buf
   end
-  if buf <= 0 then
+  if not buf then
     buf = vim.api.nvim_create_buf(false, true)
     vim.api.nvim_buf_set_name(buf, name)
   end
@@ -90,7 +107,12 @@ local function split_lines(out)
   return lines
 end
 
-local function focus(win, buf, thread)
+local function focus(detail_win, win, buf, thread)
+  local st = wins[detail_win]
+  clear_hl(st)
+  if st then
+    st.hl_buf = buf
+  end
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   local last = vim.api.nvim_buf_line_count(buf)
   local first = math.max(1, math.min(thread.line or 1, last))
@@ -110,6 +132,7 @@ local function display(detail_win, pr, thread, threads, src)
   end
   if src.kind == 'unavailable' then
     local buf = scratch('azure-pr://file/unavailable', { src.msg })
+    clear_hl(wins[detail_win])
     ensure_win(detail_win, buf)
     return
   end
@@ -119,17 +142,17 @@ local function display(detail_win, pr, thread, threads, src)
     vim.bo[buf].buflisted = true
     vim.b[buf].azure_pr_id = pr.id
     require('azure_pr.state').review_pr = pr
-    focus(ensure_win(detail_win, buf), buf, thread)
+    focus(detail_win, ensure_win(detail_win, buf), buf, thread)
     return
   end
   local name = 'azure-pr://file/' .. src.rev .. '/' .. src.path
   local function finish(buf)
     local win = ensure_win(detail_win, buf)
     pcall(require('azure_pr.ui.inline').place, buf, pr, threads, { side = src.side, path = src.path })
-    focus(win, buf, thread)
+    focus(detail_win, win, buf, thread)
   end
-  local existing = vim.fn.bufnr(name)
-  if existing > 0 and vim.api.nvim_buf_is_loaded(existing) then
+  local existing = find_buf(name)
+  if existing and vim.api.nvim_buf_is_loaded(existing) then
     return finish(existing)
   end
   local my = wins[detail_win] and wins[detail_win].seq
@@ -138,6 +161,7 @@ local function display(detail_win, pr, thread, threads, src)
       return
     end
     if code ~= 0 then
+      clear_hl(wins[detail_win])
       ensure_win(detail_win, scratch('azure-pr://file/unavailable', { UNAVAILABLE }))
       return
     end
@@ -145,7 +169,29 @@ local function display(detail_win, pr, thread, threads, src)
   end)
 end
 
+local function watch()
+  if M._augroup then
+    return
+  end
+  M._augroup = vim.api.nvim_create_augroup('AzurePRPreview', { clear = true })
+  vim.api.nvim_create_autocmd({ 'BufWinEnter', 'WinClosed' }, {
+    group = M._augroup,
+    callback = function()
+      vim.schedule(M.prune)
+    end,
+  })
+end
+
+function M.prune()
+  for dw in pairs(wins) do
+    if not vim.api.nvim_win_is_valid(dw) or vim.bo[vim.api.nvim_win_get_buf(dw)].filetype ~= 'azure_pr_detail' then
+      M.close(dw)
+    end
+  end
+end
+
 function M.show(detail_win, pr, thread, threads)
+  watch()
   seq = seq + 1
   local my = seq
   wins[detail_win] = wins[detail_win] or {}
@@ -163,6 +209,7 @@ end
 
 function M.close(detail_win)
   local w = M.win(detail_win)
+  clear_hl(wins[detail_win])
   wins[detail_win] = nil
   if w then
     pcall(vim.api.nvim_win_close, w, false)

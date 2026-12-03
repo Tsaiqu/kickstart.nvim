@@ -1061,7 +1061,26 @@ describe('ui.detail file preview', function()
     done()
   end)
 
-  it('file_preview = false disables the preview', function()
+  it('reopening a PR after <BS> shows its preview again', function()
+    local detail, calls, done = with_preview()
+    package.loaded['azure_pr.ui.list'] = { resume = function() end }
+    local buf = detail.open(normalized_pr())
+    truthy(loaded(detail, buf))
+    wait_for(function()
+      return #calls.show > 0
+    end)
+    feed '<BS>'
+    vim.cmd 'enew'
+    local n = #calls.show
+    detail.open(normalized_pr())
+    truthy(wait_for(function()
+      return #calls.show > n
+    end, 1000), 'preview shown again')
+    package.loaded['azure_pr.ui.list'] = nil
+    done()
+  end)
+
+  it('file_preview = false disables only the automatic preview', function()
     local detail, _, _, _, restore = setup()
     local calls = 0
     package.loaded['azure_pr.ui.preview'] = {
@@ -1075,9 +1094,10 @@ describe('ui.detail file preview', function()
     truthy(loaded(detail, buf))
     vim.api.nvim_win_set_cursor(0, { thread_line(buf, 15), 0 })
     vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
-    feed '<CR>'
     vim.wait(300)
-    eq(0, calls)
+    eq(0, calls, 'no automatic preview')
+    feed '<CR>'
+    eq(1, calls, '<CR> still shows the file')
     package.loaded['azure_pr.ui.preview'] = nil
     restore()
   end)

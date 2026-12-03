@@ -93,9 +93,10 @@ local function fresh(o)
   reset_modules()
   vim.cmd 'silent! only'
   vim.cmd 'enew!'
+  vim.bo.filetype = 'azure_pr_detail'
   local dir = repo_dir()
   vim.cmd.cd(dir)
-  local calls = stub_actions(vim.tbl_extend('force', { head = 'main', show = { ['rightsha:src/a.lua'] = 'l1\nl2\nl3\nl4\nl5\n', ['rightsha:src/b.lua'] = 'b1\nb2\n' } }, o or {}))
+  local calls = stub_actions(vim.tbl_extend('force', { head = 'main', show = { ['rightsha:src/a.lua'] = 'l1\nl2\nl3\nl4\nl5\n', ['rightsha:src/b.lua'] = 'b1\nb2\n', ['rightsha:src/x.tsx'] = 'tsx\n', ['rightsha:src/x.ts'] = 'ts\n' } }, o or {}))
   require('azure_pr.config').setup { icons = false }
   require('azure_pr.ui.highlights').setup()
   return require 'azure_pr.ui.preview', dir, calls
@@ -233,6 +234,60 @@ describe('preview.show / close', function()
     shown(p, win, 'src/b.lua')
     vim.wait(200)
     contains(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(p.win(win))), 'src/b.lua')
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('similar file names get their own buffers', function()
+    local p = fresh()
+    local win = vim.api.nvim_get_current_win()
+    p.show(win, PR, thread('src/x.tsx', 1), {})
+    shown(p, win, 'src/x.tsx')
+    p.show(win, PR, thread('src/x.ts', 1), {})
+    local _, pbuf
+    truthy(wait_for(function()
+      pbuf = vim.api.nvim_win_get_buf(p.win(win))
+      return vim.api.nvim_buf_get_name(pbuf):sub(-9) == '/src/x.ts'
+    end), 'x.ts shown')
+    eq({ 'ts' }, vim.api.nvim_buf_get_lines(pbuf, 0, -1, false))
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('range highlight is removed from a file when it is left or closed', function()
+    local p, dir = fresh { head = 'feature/retry' }
+    vim.fn.writefile({ 'b1', 'b2' }, dir .. '/src/b.lua')
+    local win = vim.api.nvim_get_current_win()
+    local ns = vim.api.nvim_create_namespace 'azure_pr_preview'
+    p.show(win, PR, thread('src/a.lua', 2), {})
+    local _, abuf = shown(p, win, dir .. '/src/a.lua')
+    eq(1, #vim.api.nvim_buf_get_extmarks(abuf, ns, 0, -1, {}))
+    p.show(win, PR, thread('src/b.lua', 1), {})
+    local _, bbuf = shown(p, win, dir .. '/src/b.lua')
+    eq(0, #vim.api.nvim_buf_get_extmarks(abuf, ns, 0, -1, {}))
+    p.close(win)
+    eq(0, #vim.api.nvim_buf_get_extmarks(bbuf, ns, 0, -1, {}))
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('preview closes when its detail window shows something else or is closed', function()
+    local p = fresh()
+    local win = vim.api.nvim_get_current_win()
+    vim.bo.filetype = 'azure_pr_detail'
+    p.show(win, PR, thread('src/a.lua', 2), {})
+    local pwin = shown(p, win, 'src/a.lua')
+    vim.api.nvim_win_set_buf(win, vim.api.nvim_create_buf(true, false))
+    truthy(wait_for(function()
+      return not vim.api.nvim_win_is_valid(pwin)
+    end), 'closed after the detail buffer left its window')
+    eq(nil, p.win(win))
+    vim.cmd 'vsplit'
+    local dwin = vim.api.nvim_get_current_win()
+    vim.bo.filetype = 'azure_pr_detail'
+    p.show(dwin, PR, thread('src/a.lua', 2), {})
+    local pwin2 = shown(p, dwin, 'src/a.lua')
+    vim.api.nvim_win_close(dwin, true)
+    truthy(wait_for(function()
+      return not vim.api.nvim_win_is_valid(pwin2)
+    end), 'closed with the detail window')
     vim.cmd.cd(ORIG_CWD)
   end)
 end)

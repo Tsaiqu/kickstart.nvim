@@ -433,9 +433,9 @@ local function has_file(thread)
   return thread and thread.file_path and thread.file_path ~= ''
 end
 
-local function show_preview(buf, thread)
+local function show_preview(buf, thread, force)
   local st = M._states[buf]
-  if not (st and st.pr and preview_on() and has_file(thread)) then
+  if not (st and st.pr and (force or preview_on()) and has_file(thread)) then
     return false
   end
   local win = vim.api.nvim_get_current_win()
@@ -489,7 +489,26 @@ local function follow_cursor(buf)
   )
 end
 
+local function sync_preview(buf)
+  local st = M._states[buf]
+  local win = vim.api.nvim_get_current_win()
+  if not st or not st.items or not preview_on() or vim.api.nvim_win_get_buf(win) ~= buf then
+    return
+  end
+  local item = st.items[vim.api.nvim_win_get_cursor(win)[1]]
+  if item and has_file(item.thread) then
+    show_preview(buf, item.thread)
+    return
+  end
+  st.preview_thread_id = nil
+  first_preview(buf)
+end
+
 local function close_preview(buf)
+  local st = M._states[buf]
+  if st then
+    st.preview_thread_id = nil
+  end
   for _, w in ipairs(wins_of(buf)) do
     pcall(preview().close, w)
   end
@@ -838,7 +857,7 @@ function handlers.open_file()
     end
     return
   end
-  show_preview(buf, thread)
+  show_preview(buf, thread, true)
 end
 
 function handlers.vote()
@@ -1128,6 +1147,9 @@ local function create_buffer(id)
       if st and st.render_width ~= frame_width(buf) then
         render(buf)
       end
+      vim.schedule(function()
+        sync_preview(buf)
+      end)
     end,
   })
   vim.api.nvim_create_autocmd('BufReadCmd', {
