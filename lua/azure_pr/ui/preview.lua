@@ -34,4 +34,139 @@ function M.source(pr, thread, cwd, cb)
   end)
 end
 
+local ns = vim.api.nvim_create_namespace 'azure_pr_preview'
+local wins = {}
+local seq = 0
+
+local function valid_win(w)
+  return w and vim.api.nvim_win_is_valid(w) and w or nil
+end
+
+function M.win(detail_win)
+  local st = wins[detail_win]
+  return st and valid_win(st.win) or nil
+end
+
+local function ensure_win(detail_win, buf)
+  local w = M.win(detail_win)
+  if w then
+    vim.api.nvim_win_set_buf(w, buf)
+    return w
+  end
+  local width = math.floor(vim.api.nvim_win_get_width(detail_win) / 2)
+  w = vim.api.nvim_open_win(buf, false, { split = 'left', win = detail_win, width = width })
+  wins[detail_win] = wins[detail_win] or {}
+  wins[detail_win].win = w
+  return w
+end
+
+local function scratch(name, lines, filetype)
+  local buf = vim.fn.bufnr(name)
+  if buf > 0 and vim.api.nvim_buf_is_loaded(buf) then
+    return buf
+  end
+  if buf <= 0 then
+    buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_name(buf, name)
+  end
+  vim.bo[buf].buftype = 'nofile'
+  vim.bo[buf].bufhidden = 'hide'
+  vim.bo[buf].swapfile = false
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].modified = false
+  if filetype then
+    vim.bo[buf].filetype = filetype
+  end
+  return buf
+end
+
+local function split_lines(out)
+  local lines = vim.split(out or '', '\n', { plain = true })
+  if lines[#lines] == '' then
+    table.remove(lines)
+  end
+  return lines
+end
+
+local function focus(win, buf, thread)
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  local last = vim.api.nvim_buf_line_count(buf)
+  local first = math.max(1, math.min(thread.line or 1, last))
+  local stop = math.max(first, math.min(thread.end_line or first, last))
+  for l = first, stop do
+    vim.api.nvim_buf_set_extmark(buf, ns, l - 1, 0, { line_hl_group = 'AzurePRCodeFocus' })
+  end
+  vim.api.nvim_win_set_cursor(win, { first, 0 })
+  vim.api.nvim_win_call(win, function()
+    vim.cmd 'normal! zz'
+  end)
+end
+
+local function display(detail_win, pr, thread, threads, src)
+  if not vim.api.nvim_win_is_valid(detail_win) then
+    return
+  end
+  if src.kind == 'unavailable' then
+    local buf = scratch('azure-pr://file/unavailable', { src.msg })
+    ensure_win(detail_win, buf)
+    return
+  end
+  if src.kind == 'file' then
+    local buf = vim.fn.bufadd(src.path)
+    vim.fn.bufload(buf)
+    vim.bo[buf].buflisted = true
+    vim.b[buf].azure_pr_id = pr.id
+    require('azure_pr.state').review_pr = pr
+    focus(ensure_win(detail_win, buf), buf, thread)
+    return
+  end
+  local name = 'azure-pr://file/' .. src.rev .. '/' .. src.path
+  local function finish(buf)
+    local win = ensure_win(detail_win, buf)
+    pcall(require('azure_pr.ui.inline').place, buf, pr, threads, { side = src.side, path = src.path })
+    focus(win, buf, thread)
+  end
+  local existing = vim.fn.bufnr(name)
+  if existing > 0 and vim.api.nvim_buf_is_loaded(existing) then
+    return finish(existing)
+  end
+  local my = wins[detail_win] and wins[detail_win].seq
+  actions()._git({ 'show', src.rev .. ':' .. src.path }, { cwd = src.cwd }, function(code, out)
+    if not (wins[detail_win] and wins[detail_win].seq == my) or not vim.api.nvim_win_is_valid(detail_win) then
+      return
+    end
+    if code ~= 0 then
+      ensure_win(detail_win, scratch('azure-pr://file/unavailable', { UNAVAILABLE }))
+      return
+    end
+    finish(scratch(name, split_lines(out), vim.filetype.match { filename = src.path }))
+  end)
+end
+
+function M.show(detail_win, pr, thread, threads)
+  seq = seq + 1
+  local my = seq
+  wins[detail_win] = wins[detail_win] or {}
+  wins[detail_win].seq = my
+  local cwd = vim.fn.getcwd()
+  local ok, root = pcall(vim.fs.root, cwd, '.git')
+  cwd = ok and root or cwd
+  M.source(pr, thread, cwd, function(src)
+    if wins[detail_win] and wins[detail_win].seq == my then
+      src.cwd = cwd
+      display(detail_win, pr, thread, threads or {}, src)
+    end
+  end)
+end
+
+function M.close(detail_win)
+  local w = M.win(detail_win)
+  wins[detail_win] = nil
+  if w then
+    pcall(vim.api.nvim_win_close, w, false)
+  end
+end
+
 return M

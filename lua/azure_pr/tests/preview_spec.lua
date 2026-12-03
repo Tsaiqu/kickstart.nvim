@@ -86,3 +86,153 @@ describe('preview.source', function()
     eq({ kind = 'unavailable', msg = 'code unavailable - run git fetch' }, source({ file_path = '/src/a.lua', line = 2, side = 'right' }, dir))
   end)
 end)
+
+local ORIG_CWD = vim.fn.getcwd()
+
+local function fresh(o)
+  reset_modules()
+  vim.cmd 'silent! only'
+  vim.cmd 'enew!'
+  local dir = repo_dir()
+  vim.cmd.cd(dir)
+  local calls = stub_actions(vim.tbl_extend('force', { head = 'main', show = { ['rightsha:src/a.lua'] = 'l1\nl2\nl3\nl4\nl5\n', ['rightsha:src/b.lua'] = 'b1\nb2\n' } }, o or {}))
+  require('azure_pr.config').setup { icons = false }
+  require('azure_pr.ui.highlights').setup()
+  return require 'azure_pr.ui.preview', dir, calls
+end
+
+local function thread(path, line, end_line, side)
+  return { id = path .. line, file_path = '/' .. path, line = line, end_line = end_line or line, side = side or 'right', comments = {} }
+end
+
+local function shown(p, win, name)
+  local pwin
+  truthy(wait_for(function()
+    pwin = p.win(win)
+    return pwin and vim.api.nvim_win_is_valid(pwin) and vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(pwin)):find(name, 1, true) ~= nil
+  end), 'preview shows ' .. name)
+  return pwin, vim.api.nvim_win_get_buf(pwin)
+end
+
+describe('preview.show / close', function()
+  it('show uses the global window options, not the detail ones', function()
+    local p = fresh()
+    local win = vim.api.nvim_get_current_win()
+    vim.wo[win][0].signcolumn = 'no'
+    vim.wo[win][0].wrap = true
+    p.show(win, PR, thread('src/a.lua', 2), {})
+    local pwin = shown(p, win, 'src/a.lua')
+    eq(vim.go.signcolumn, vim.wo[pwin].signcolumn)
+    eq(vim.go.wrap, vim.wo[pwin].wrap)
+    eq(vim.go.number, vim.wo[pwin].number)
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('show opens a left split and keeps focus', function()
+    local p = fresh()
+    local win = vim.api.nvim_get_current_win()
+    local width = vim.api.nvim_win_get_width(win)
+    p.show(win, PR, thread('src/a.lua', 2), {})
+    local pwin = shown(p, win, 'azure-pr://file/rightsha/src/a.lua')
+    eq(win, vim.api.nvim_get_current_win())
+    eq(2, #vim.api.nvim_tabpage_list_wins(0))
+    truthy(vim.api.nvim_win_get_position(pwin)[2] < vim.api.nvim_win_get_position(win)[2], 'preview on the left')
+    truthy(vim.api.nvim_win_get_width(win) >= math.floor(width / 2) - 1, 'detail keeps half the width')
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('show git version is read-only with filetype and range highlight', function()
+    local p = fresh()
+    local win = vim.api.nvim_get_current_win()
+    p.show(win, PR, thread('src/a.lua', 2, 4), {})
+    local pwin, pbuf = shown(p, win, 'azure-pr://file/rightsha/src/a.lua')
+    eq({ 'l1', 'l2', 'l3', 'l4', 'l5' }, vim.api.nvim_buf_get_lines(pbuf, 0, -1, false))
+    falsy(vim.bo[pbuf].modifiable)
+    eq('nofile', vim.bo[pbuf].buftype)
+    eq('lua', vim.bo[pbuf].filetype)
+    eq(2, vim.api.nvim_win_get_cursor(pwin)[1])
+    local ns = vim.api.nvim_create_namespace 'azure_pr_preview'
+    local marks = vim.api.nvim_buf_get_extmarks(pbuf, ns, 0, -1, { details = true })
+    eq({ 1, 2, 3 }, vim.tbl_map(function(m)
+      return m[2]
+    end, marks))
+    eq('AzurePRCodeFocus', marks[1][4].line_hl_group)
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('show worktree file sets b:azure_pr_id', function()
+    local p, dir = fresh { head = 'feature/retry' }
+    local win = vim.api.nvim_get_current_win()
+    p.show(win, PR, thread('src/a.lua', 2), {})
+    local _, pbuf = shown(p, win, dir .. '/src/a.lua')
+    eq(101, vim.b[pbuf].azure_pr_id)
+    eq(PR, require('azure_pr.state').review_pr)
+    eq(win, vim.api.nvim_get_current_win())
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('show unavailable shows the message', function()
+    local p = fresh { revs_err = 'no clone' }
+    local win = vim.api.nvim_get_current_win()
+    p.show(win, PR, thread('src/a.lua', 2), {})
+    truthy(wait_for(function()
+      local pwin = p.win(win)
+      return pwin and vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(pwin), 0, -1, false)[1] == 'code unavailable - run git fetch'
+    end))
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('show past EOF clamps the cursor', function()
+    local p = fresh()
+    local win = vim.api.nvim_get_current_win()
+    p.show(win, PR, thread('src/a.lua', 99), {})
+    local pwin = shown(p, win, 'src/a.lua')
+    eq(5, vim.api.nvim_win_get_cursor(pwin)[1])
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('close removes the preview window', function()
+    local p = fresh()
+    local win = vim.api.nvim_get_current_win()
+    p.show(win, PR, thread('src/a.lua', 2), {})
+    local pwin = shown(p, win, 'src/a.lua')
+    p.close(win)
+    falsy(vim.api.nvim_win_is_valid(pwin))
+    eq(nil, p.win(win))
+    eq(1, #vim.api.nvim_tabpage_list_wins(0))
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('show recreates a closed preview window', function()
+    local p = fresh()
+    local win = vim.api.nvim_get_current_win()
+    p.show(win, PR, thread('src/a.lua', 2), {})
+    local pwin = shown(p, win, 'src/a.lua')
+    vim.api.nvim_win_close(pwin, true)
+    p.show(win, PR, thread('src/b.lua', 1), {})
+    shown(p, win, 'src/b.lua')
+    eq(2, #vim.api.nvim_tabpage_list_wins(0))
+    eq(win, vim.api.nvim_get_current_win())
+    vim.cmd.cd(ORIG_CWD)
+  end)
+
+  it('stale response is ignored', function()
+    local p = fresh()
+    local real = package.loaded['azure_pr.actions']._git
+    package.loaded['azure_pr.actions']._git = function(args, opts, cb)
+      if args[2] == 'rightsha:src/a.lua' then
+        return vim.defer_fn(function()
+          real(args, opts, cb)
+        end, 100)
+      end
+      real(args, opts, cb)
+    end
+    local win = vim.api.nvim_get_current_win()
+    p.show(win, PR, thread('src/a.lua', 2), {})
+    p.show(win, PR, thread('src/b.lua', 1), {})
+    shown(p, win, 'src/b.lua')
+    vim.wait(200)
+    contains(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(p.win(win))), 'src/b.lua')
+    vim.cmd.cd(ORIG_CWD)
+  end)
+end)
